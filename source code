@@ -1,0 +1,405 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#define MAX_ACCOUNTS     10
+#define MAX_TRANSACTIONS 50
+#define MAX_NAME         50
+#define MIN_DEPOSIT      500.0
+
+typedef struct {
+    char   type[15];
+    double amount;
+    char   note[50];
+    char   date[30];
+} Transaction;
+
+typedef struct {
+    char        id[10];
+    char        name[MAX_NAME];
+    char        pin[5];
+    double      balance;
+    int         active;
+    Transaction transactions[MAX_TRANSACTIONS];
+    int         tx_count;
+} Account;
+
+Account accounts[MAX_ACCOUNTS];
+int     account_count = 0;
+int     logged_in     = -1;   /* index of currently logged-in account, -1 = none */
+
+/* ------------------------------------------------------------------ helpers */
+
+void clear_screen() {
+#ifdef _WIN32
+    system("cls");
+#else
+    system("clear");
+#endif
+}
+
+void pause_screen() {
+    printf("\nPress Enter to continue...");
+    getchar();
+    getchar();
+}
+
+void get_current_time(char *buf) {
+    time_t t = time(NULL);
+    struct tm *tm_info = localtime(&t);
+    strftime(buf, 30, "%Y-%m-%d %H:%M:%S", tm_info);
+}
+
+void generate_account_id(char *buf) {
+    int r = 100000 + rand() % 900000;
+    sprintf(buf, "ACC%d", r);
+}
+
+void add_transaction(int idx, const char *type, double amount, const char *note) {
+    Account *a = &accounts[idx];
+    if (a->tx_count >= MAX_TRANSACTIONS) {
+        /* shift oldest out */
+        for (int i = 0; i < MAX_TRANSACTIONS - 1; i++)
+            a->transactions[i] = a->transactions[i + 1];
+        a->tx_count = MAX_TRANSACTIONS - 1;
+    }
+    Transaction *tx = &a->transactions[a->tx_count];
+    strncpy(tx->type,   type,   sizeof(tx->type)   - 1);
+    strncpy(tx->note,   note,   sizeof(tx->note)   - 1);
+    tx->amount = amount;
+    get_current_time(tx->date);
+    a->tx_count++;
+}
+
+int find_account_by_id(const char *id) {
+    for (int i = 0; i < account_count; i++)
+        if (strcmp(accounts[i].id, id) == 0)
+            return i;
+    return -1;
+}
+
+void print_line(char c, int n) {
+    for (int i = 0; i < n; i++) putchar(c);
+    putchar('\n');
+}
+
+void print_header(const char *title) {
+    print_line('=', 50);
+    printf("         SecureBank ATM  |  %s\n", title);
+    print_line('=', 50);
+}
+
+/* ------------------------------------------------------------------ features */
+
+void create_account() {
+    clear_screen();
+    print_header("Create Account");
+
+    if (account_count >= MAX_ACCOUNTS) {
+        printf("\n[!] Maximum account limit reached.\n");
+        pause_screen();
+        return;
+    }
+
+    Account a;
+    memset(&a, 0, sizeof(a));
+
+    printf("\nFull Name         : ");
+    scanf(" %[^\n]", a.name);
+    if (strlen(a.name) == 0) {
+        printf("[!] Name cannot be empty.\n");
+        pause_screen();
+        return;
+    }
+
+    char pin2[5];
+    printf("Set 4-digit PIN   : ");
+    scanf(" %4s", a.pin);
+    printf("Confirm PIN       : ");
+    scanf(" %4s", pin2);
+    if (strlen(a.pin) != 4 || strcmp(a.pin, pin2) != 0) {
+        printf("[!] PINs do not match or invalid length.\n");
+        pause_screen();
+        return;
+    }
+
+    double initial;
+    printf("Initial Deposit   : Rs. ");
+    scanf("%lf", &initial);
+    if (initial < MIN_DEPOSIT) {
+        printf("[!] Minimum initial deposit is Rs. %.2f\n", MIN_DEPOSIT);
+        pause_screen();
+        return;
+    }
+
+    generate_account_id(a.id);
+    a.balance = initial;
+    a.active  = 1;
+    a.tx_count = 0;
+    add_transaction(account_count, "Deposit", initial, "Initial deposit");
+
+    accounts[account_count++] = a;
+
+    printf("\n[+] Account created successfully!\n");
+    print_line('-', 40);
+    printf("  Account Number : %s\n", a.id);
+    printf("  Name           : %s\n", a.name);
+    printf("  Balance        : Rs. %.2f\n", a.balance);
+    print_line('-', 40);
+    printf("Keep your account number and PIN safe.\n");
+    pause_screen();
+}
+
+void login() {
+    clear_screen();
+    print_header("Login");
+
+    if (account_count == 0) {
+        printf("\n[!] No accounts found. Please create one first.\n");
+        pause_screen();
+        return;
+    }
+
+    char id[10], pin[5];
+    printf("\nAccount Number : ");
+    scanf(" %9s", id);
+    printf("PIN            : ");
+    scanf(" %4s", pin);
+
+    int idx = find_account_by_id(id);
+    if (idx == -1 || !accounts[idx].active) {
+        printf("\n[!] Account not found or deactivated.\n");
+        pause_screen();
+        return;
+    }
+    if (strcmp(accounts[idx].pin, pin) != 0) {
+        printf("\n[!] Incorrect PIN.\n");
+        pause_screen();
+        return;
+    }
+
+    logged_in = idx;
+    printf("\n[+] Welcome, %s!\n", accounts[logged_in].name);
+    pause_screen();
+}
+
+void logout() {
+    printf("\n[+] Logged out. Goodbye, %s!\n", accounts[logged_in].name);
+    logged_in = -1;
+    pause_screen();
+}
+
+void deposit() {
+    clear_screen();
+    print_header("Deposit");
+    Account *a = &accounts[logged_in];
+
+    printf("\nCurrent Balance : Rs. %.2f\n", a->balance);
+    double amt;
+    printf("Deposit Amount  : Rs. ");
+    scanf("%lf", &amt);
+    if (amt <= 0) {
+        printf("[!] Enter a valid amount.\n");
+        pause_screen();
+        return;
+    }
+
+    char note[50];
+    printf("Note (optional) : ");
+    scanf(" %[^\n]", note);
+    if (strlen(note) == 0) strcpy(note, "Deposit");
+
+    a->balance += amt;
+    add_transaction(logged_in, "Deposit", amt, note);
+
+    printf("\n[+] Rs. %.2f deposited successfully.\n", amt);
+    printf("    New Balance : Rs. %.2f\n", a->balance);
+    pause_screen();
+}
+
+void withdraw() {
+    clear_screen();
+    print_header("Withdraw");
+    Account *a = &accounts[logged_in];
+
+    printf("\nAvailable Balance : Rs. %.2f\n", a->balance);
+    double amt;
+    printf("Withdraw Amount   : Rs. ");
+    scanf("%lf", &amt);
+    if (amt <= 0) {
+        printf("[!] Enter a valid amount.\n");
+        pause_screen();
+        return;
+    }
+    if (amt > a->balance) {
+        printf("[!] Insufficient balance.\n");
+        pause_screen();
+        return;
+    }
+
+    char note[50];
+    printf("Note (optional)   : ");
+    scanf(" %[^\n]", note);
+    if (strlen(note) == 0) strcpy(note, "Withdrawal");
+
+    a->balance -= amt;
+    add_transaction(logged_in, "Withdrawal", amt, note);
+
+    printf("\n[+] Rs. %.2f withdrawn successfully.\n", amt);
+    printf("    Remaining Balance : Rs. %.2f\n", a->balance);
+    pause_screen();
+}
+
+void check_balance() {
+    clear_screen();
+    print_header("Balance Enquiry");
+    Account *a = &accounts[logged_in];
+
+    double total_dep = 0, total_wd = 0;
+    for (int i = 0; i < a->tx_count; i++) {
+        if (strcmp(a->transactions[i].type, "Deposit") == 0)
+            total_dep += a->transactions[i].amount;
+        else
+            total_wd += a->transactions[i].amount;
+    }
+
+    print_line('-', 40);
+    printf("  Account Number  : %s\n",    a->id);
+    printf("  Account Holder  : %s\n",    a->name);
+    printf("  Available Bal.  : Rs. %.2f\n", a->balance);
+    print_line('-', 40);
+    printf("  Total Deposited : Rs. %.2f\n", total_dep);
+    printf("  Total Withdrawn : Rs. %.2f\n", total_wd);
+    print_line('-', 40);
+    pause_screen();
+}
+
+void view_transactions() {
+    clear_screen();
+    print_header("Transaction History");
+    Account *a = &accounts[logged_in];
+
+    if (a->tx_count == 0) {
+        printf("\n[i] No transactions found.\n");
+        pause_screen();
+        return;
+    }
+
+    printf("\n%-5s %-12s %10s  %-20s  %s\n",
+           "No.", "Type", "Amount", "Note", "Date & Time");
+    print_line('-', 70);
+
+    for (int i = 0; i < a->tx_count; i++) {
+        Transaction *tx = &a->transactions[i];
+        char sign = (strcmp(tx->type, "Deposit") == 0) ? '+' : '-';
+        printf("%-5d %-12s %c%9.2f  %-20s  %s\n",
+               i + 1, tx->type, sign, tx->amount, tx->note, tx->date);
+    }
+    print_line('-', 70);
+    printf("Total transactions: %d\n", a->tx_count);
+    pause_screen();
+}
+
+void delete_account() {
+    clear_screen();
+    print_header("Delete Account");
+    Account *a = &accounts[logged_in];
+
+    printf("\n[!] WARNING: This action is permanent!\n");
+    print_line('-', 40);
+    printf("  Account : %s  (%s)\n", a->id, a->name);
+    printf("  Balance : Rs. %.2f\n", a->balance);
+    print_line('-', 40);
+    printf("\nType 'YES' to confirm: ");
+    char confirm[10];
+    scanf(" %9s", confirm);
+    if (strcmp(confirm, "YES") != 0) {
+        printf("[i] Deletion cancelled.\n");
+        pause_screen();
+        return;
+    }
+
+    char pin[5];
+    printf("Enter PIN to authorise: ");
+    scanf(" %4s", pin);
+    if (strcmp(a->pin, pin) != 0) {
+        printf("[!] Incorrect PIN. Deletion cancelled.\n");
+        pause_screen();
+        return;
+    }
+
+    a->active = 0;
+    printf("\n[+] Account %s has been permanently deleted.\n", a->id);
+    logged_in = -1;
+    pause_screen();
+}
+
+/* ------------------------------------------------------------------ menus */
+
+void account_menu() {
+    int choice;
+    do {
+        clear_screen();
+        print_header("Dashboard");
+        printf("\n  Logged in as : %s (%s)\n", accounts[logged_in].name, accounts[logged_in].id);
+        printf("  Balance      : Rs. %.2f\n\n", accounts[logged_in].balance);
+        print_line('-', 40);
+        printf("  1. Deposit\n");
+        printf("  2. Withdraw\n");
+        printf("  3. Check Balance\n");
+        printf("  4. Transaction History\n");
+        printf("  5. Delete Account\n");
+        printf("  6. Logout\n");
+        print_line('-', 40);
+        printf("  Choice: ");
+        scanf("%d", &choice);
+
+        switch (choice) {
+            case 1: deposit();          break;
+            case 2: withdraw();         break;
+            case 3: check_balance();    break;
+            case 4: view_transactions();break;
+            case 5: delete_account();   break;
+            case 6: logout();           break;
+            default: printf("[!] Invalid option.\n"); pause_screen();
+        }
+    } while (logged_in != -1);
+}
+
+void main_menu() {
+    int choice;
+    do {
+        clear_screen();
+        print_header("Main Menu");
+        printf("\n  1. Create Account\n");
+        printf("  2. Login\n");
+        printf("  3. Exit\n");
+        print_line('-', 40);
+        printf("  Choice: ");
+        scanf("%d", &choice);
+
+        switch (choice) {
+            case 1: create_account(); break;
+            case 2:
+                login();
+                if (logged_in != -1) account_menu();
+                break;
+            case 3:
+                clear_screen();
+                printf("\n  Thank you for using SecureBank ATM!\n\n");
+                break;
+            default:
+                printf("[!] Invalid option.\n");
+                pause_screen();
+        }
+    } while (choice != 3);
+}
+
+/* ------------------------------------------------------------------ main */
+
+int main() {
+    srand((unsigned)time(NULL));
+    main_menu();
+    return 0;
+}
